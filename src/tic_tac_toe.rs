@@ -479,7 +479,7 @@ pub mod tic_tac_toe {
             let cursor_rect = game.get_cursor_rect(buf.area);
             let title_style = Style::new().bold();
             let overall_style = Style::new().light_green();
-            let cursor_style = Style::default().add_modifier(Modifier::RAPID_BLINK);
+            let cursor_style = Style::default().add_modifier(Modifier::REVERSED);
             let mut expected = Buffer::with_lines(vec![
                 "╭────────────────────── TIC TAC TOE ──────────────────────╮",
                 "│                                                         │",
