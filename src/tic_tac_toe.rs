@@ -498,7 +498,7 @@ pub mod tic_tac_toe {
 
         #[test]
         fn player_win() {
-            let game = TicTacToeGame::new();
+            let mut game = TicTacToeGame::new();
 
             for w in WIN_PATTERNS {
                 let player_win = game.check_is_game_over(w);
@@ -508,7 +508,7 @@ pub mod tic_tac_toe {
 
         #[test]
         fn no_win() {
-            let game = TicTacToeGame::new();
+            let mut game = TicTacToeGame::new();
             let player_win = game.check_is_game_over(game.board.player_markers);
             assert_eq!(false, player_win);
         }
