@@ -267,12 +267,17 @@ pub mod tic_tac_toe {
         }
 
         fn place_marker(&mut self) {
-            if self.check_is_game_over(self.board.player_markers)
+            if self.check_is_game_over(self.board.cpu_markers)
             {
                 return
             }
 
             if !self.place_player_marker() {
+                return
+            }
+
+            if self.check_is_game_over(self.board.player_markers)
+            {
                 return
             }
 
@@ -316,7 +321,7 @@ pub mod tic_tac_toe {
                 }
                 
                 self.game_over = true;
-                if markers == markers & self.board.player_markers
+                if markers == (markers & self.board.player_markers)
                 {
                     self.player_win = true;
                     self.player_score += 1;
