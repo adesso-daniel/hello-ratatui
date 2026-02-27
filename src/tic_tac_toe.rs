@@ -2,7 +2,7 @@ pub mod tic_tac_toe {
     use rand::prelude::*;
     use ratatui::{
         style::{Modifier, Style},
-        widgets::{Clear, Padding},
+        widgets::Padding,
     };
 
     use crate::*;
@@ -26,15 +26,27 @@ pub mod tic_tac_toe {
 
     #[derive(Debug, Default)]
     pub struct TicTacToeGame {
-        game_over: bool,
-        draw: bool,
-        player_win: bool,
+        game_state: GameState,
         pub open: bool,
-        pub board: TicTacToeBoard,
+        board: TicTacToeBoard,
         cursor_pos_x: u8,
         cursor_pos_y: u8,
         player_score: u8,
         cpu_score: u8,
+    }
+
+    #[derive(Debug, Default)]
+    struct GameState {
+        game_over: bool,
+        draw: bool,
+        player_win: bool,
+    }
+
+    impl Copy for TicTacToeBoard {}
+    impl Clone for TicTacToeBoard {
+        fn clone(&self) -> TicTacToeBoard {
+            *self
+        }
     }
 
     impl Widget for &TicTacToeBoard {
@@ -139,7 +151,9 @@ pub mod tic_tac_toe {
             let paragraph = Paragraph::new(content).centered().block(block);
             paragraph.render(area, buf);
 
-            if !self.game_over {
+            let game_state = self.check_is_game_over();
+
+            if !game_state.game_over {
                 // Only render the cursor while playing
                 let cursor = self.get_cursor_rect(area);
                 let cursor_style = Style::default().add_modifier(Modifier::REVERSED);
@@ -150,14 +164,14 @@ pub mod tic_tac_toe {
             let mut lines = vec![
                 Line::default(),
                 Line::default(),
-                Line::raw("[ ][~][ ]"),
+                Line::raw("[ ][ ][ ]"),
                 Line::raw("[W][I][N]"),
             ];
-            if self.draw {
+            if game_state.draw {
                 lines.insert(2, Line::raw("[D][ ][R]"));
                 lines.pop();
                 lines.insert(4, Line::raw("[A][ ][W]"));
-            } else if self.player_win {
+            } else if game_state.player_win {
                 lines.insert(2, Line::raw("[Y][O][U]"));
             } else {
                 lines.insert(2, Line::raw("[C][P][U]"));
@@ -170,9 +184,7 @@ pub mod tic_tac_toe {
     impl TicTacToeGame {
         pub fn new() -> TicTacToeGame {
             TicTacToeGame {
-                game_over: false,
-                player_win: false,
-                draw: false,
+                game_state: GameState::default(),
                 open: true,
                 board: TicTacToeBoard::default(),
                 cursor_pos_x: 1,
@@ -182,32 +194,34 @@ pub mod tic_tac_toe {
             }
         }
 
+        pub fn is_running(self) -> bool {
+            self.open
+        }
+
+        pub fn board(&self) -> TicTacToeBoard {
+            self.board
+        }
+
         fn reset(&mut self) {
             self.board = TicTacToeBoard::default();
-            self.game_over = false;
-            self.draw = false;
+            self.game_state.game_over = false;
+            self.game_state.draw = false;
             self.cursor_pos_x = 1;
             self.cursor_pos_y = 1;
         }
 
-        pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
-            while self.open {
-                terminal.draw(|frame| self.draw(frame))?;
-                self.handle_events()?;
-            }
-            Ok(())
-        }
-
-        fn draw(&self, frame: &mut Frame) {
-            frame.render_widget(Clear, frame.area());
-            frame.render_widget(self, frame.area());
-        }
-
         fn new_game(&mut self) {
-            let was_draw = self.draw;
+            let was_draw = self.game_state.draw;
+            if self.game_state.game_over && !was_draw {
+                if self.game_state.player_win {
+                    self.player_score += 1;
+                } else {
+                    self.cpu_score += 1;
+                }
+            }
             self.reset();
 
-            if self.player_win || was_draw {
+            if self.game_state.player_win || was_draw {
                 self.place_cpu_marker(true);
             }
         }
@@ -241,44 +255,36 @@ pub mod tic_tac_toe {
         }
 
         fn place_player_marker(&mut self) -> bool {
-            
-            if self.board.player_markers | self.board.cpu_markers == 0b_111_111_111
-            {
-                return false
+            // Is the board full?
+            if self.board.player_markers | self.board.cpu_markers == 0b_111_111_111 {
+                return false;
             }
 
             let index = self.cursor_pos_y * 3 + self.cursor_pos_x;
             if !self.board.is_cell_available(index) {
-                return false
+                return false;
             }
 
             self.board.set_cell(index, true);
 
-            return true
-        }
-
-        fn check_is_draw(&mut self) -> bool {
-            if self.board.cpu_markers | self.board.player_markers == 0b_111_111_111 {
-                self.game_over = true;
-                self.draw = true;
-                self.player_win = false;
-            }
-            self.draw
+            return true;
         }
 
         fn place_marker(&mut self) {
-            if self.check_is_game_over(self.board.cpu_markers)
-            {
-                return
+            let game_state = self.check_is_game_over();
+            if game_state.game_over {
+                self.new_game();
+                return;
             }
 
             if !self.place_player_marker() {
-                return
+                return;
             }
 
-            if self.check_is_game_over(self.board.player_markers)
-            {
-                return
+            let game_state = self.check_is_game_over();
+
+            if game_state.game_over {
+                return;
             }
 
             self.place_cpu_marker(false);
@@ -287,12 +293,11 @@ pub mod tic_tac_toe {
         fn place_cpu_marker(&mut self, first: bool) {
             if first {
                 self.board.set_cell(4, false);
-                return
+                return;
             }
 
-            if self.board.player_markers | self.board.cpu_markers == 0b_111_111_111
-            {
-                return
+            if self.board.player_markers | self.board.cpu_markers == 0b_111_111_111 {
+                return;
             }
 
             let mut rng = rand::rng();
@@ -306,34 +311,43 @@ pub mod tic_tac_toe {
             }
         }
 
-        fn check_is_game_over(&mut self, markers: u16) -> bool {
-            if self.check_is_draw() 
-            {
-                self.game_over = true;
-                self.draw = true;
-                return true;
+        fn check_is_draw(board: &TicTacToeBoard) -> bool {
+            (board.cpu_markers | board.player_markers) == 0b_111_111_111
+        }
+
+        fn check_is_game_over(&self) -> GameState {
+            // check both player and cpu markers against all win patterns to see if there's a winner
+            for markers in [self.board.player_markers, self.board.cpu_markers] {
+                for win in WIN_PATTERNS {
+                    let is_winner = win == (win & markers);
+                    if !is_winner {
+                        continue;
+                    }
+
+                    if markers == (markers & self.board.player_markers) {
+                        return GameState {
+                            game_over: true,
+                            draw: false,
+                            player_win: true,
+                        };
+                    } else {
+                        return GameState {
+                            game_over: true,
+                            draw: false,
+                            player_win: false,
+                        };
+                    }
+                }
             }
 
-            for win in WIN_PATTERNS {
-                let is_winner = win == (win & markers);
-                if !is_winner {
-                    continue
-                }
-                
-                self.game_over = true;
-                if markers == (markers & self.board.player_markers)
-                {
-                    self.player_win = true;
-                    self.player_score += 1;
-                }
-                else 
-                {
-                    self.player_win = false;
-                    self.cpu_score += 1;
-                }
-                return true
+            if TicTacToeGame::check_is_draw(&self.board) {
+                return GameState {
+                    game_over: true,
+                    draw: true,
+                    player_win: false,
+                };
             }
-            false
+            return GameState::default();
         }
 
         fn get_cursor_rect(&self, area: Rect) -> Rect {
@@ -348,17 +362,13 @@ pub mod tic_tac_toe {
             cursor
         }
 
-        // fn check_for_cpu_win(self, board: &TicTacToeBoard) {
-
-        // }
-
         fn handle_key_event(&mut self, key_event: KeyEvent) {
             match key_event.code {
-                KeyCode::Left if !self.game_over => self.cursor_left(),
-                KeyCode::Right if !self.game_over => self.cursor_right(),
-                KeyCode::Up if !self.game_over => self.cursor_up(),
-                KeyCode::Down if !self.game_over => self.cursor_down(),
-                KeyCode::Char(' ') if !self.game_over => self.place_marker(),
+                KeyCode::Left if !self.game_state.game_over => self.cursor_left(),
+                KeyCode::Right if !self.game_state.game_over => self.cursor_right(),
+                KeyCode::Up if !self.game_state.game_over => self.cursor_up(),
+                KeyCode::Down if !self.game_state.game_over => self.cursor_down(),
+                KeyCode::Char(' ') => self.place_marker(),
                 KeyCode::Char('q') => self.exit(),
                 KeyCode::Char('n') => self.new_game(),
                 _ => {}
@@ -498,24 +508,133 @@ pub mod tic_tac_toe {
             expected.set_style(Rect::new(23, 0, 13, 1), title_style);
             expected.set_style(Rect::new(0, 0, 59, 7), overall_style);
             expected.set_style(cursor_rect, cursor_style);
-            assert_eq!(buf, expected);
+            assert_eq!(expected, buf);
+        }
+
+        #[test]
+        fn game_render_player_win() {
+            let mut game = TicTacToeGame::new();
+
+            game.board.player_markers = 0b_111_010_010;
+            game.board.cpu_markers = 0b_000_101_101;
+
+            let mut buf = Buffer::empty(Rect::new(0, 0, 59, 7));
+            let title_style = Style::new().bold();
+            let overall_style = Style::new().light_green();
+            let mut expected = Buffer::with_lines(vec![
+                "╭────────────────────── TIC TAC TOE ──────────────────────╮",
+                "│                                                         │",
+                "│                        [Y][O][U]                        │",
+                "│                        [ ][ ][ ]                        │",
+                "│                        [W][I][N]                        │",
+                "│                                                         │",
+                "╰───── Place Marker: <Space> New Game: <N> Exit: <Q>──────╯",
+            ]);
+            game.render(buf.area, &mut buf);
+            expected.set_style(Rect::new(23, 0, 13, 1), title_style);
+            expected.set_style(Rect::new(0, 0, 59, 7), overall_style);
+            assert_eq!(expected, buf);
+        }
+
+        #[test]
+        fn game_reset_after_draw() {
+            let mut game = TicTacToeGame::new();
+            game.board.player_markers = 0b_101_101_010;
+            game.board.cpu_markers = 0b_010_010_101;
+
+            let mut buf = Buffer::empty(Rect::new(0, 0, 59, 7));
+            let title_style = Style::new().bold();
+            let overall_style = Style::new().light_green();
+            let mut expected = Buffer::with_lines(vec![
+                "╭────────────────────── TIC TAC TOE ──────────────────────╮",
+                "│                                                         │",
+                "│                        [D][ ][R]                        │",
+                "│                        [ ][ ][ ]                        │",
+                "│                        [A][ ][W]                        │",
+                "│                                                         │",
+                "╰───── Place Marker: <Space> New Game: <N> Exit: <Q>──────╯",
+            ]);
+            game.render(buf.area, &mut buf);
+            expected.set_style(Rect::new(23, 0, 13, 1), title_style);
+            expected.set_style(Rect::new(0, 0, 59, 7), overall_style);
+            assert_eq!(expected, buf);
+
+            game.handle_key_event(KeyCode::Char(' ').into());
+
+            expected = Buffer::with_lines(vec![
+                "╭────────────────────── TIC TAC TOE ──────────────────────╮",
+                "│                                                         │",
+                "│                        [ ][ ][ ]                        │",
+                "│                        [ ][ ][ ]                        │",
+                "│                        [ ][ ][ ]                        │",
+                "│                                                         │",
+                "╰───── Place Marker: <Space> New Game: <N> Exit: <Q>──────╯",
+            ]);
+            let cursor_rect = game.get_cursor_rect(buf.area);
+            let cursor_style = Style::default().add_modifier(Modifier::REVERSED);
+            expected.set_style(cursor_rect, cursor_style);
+            expected.set_style(Rect::new(23, 0, 13, 1), title_style);
+            expected.set_style(Rect::new(0, 0, 59, 7), overall_style);
+            game.render(buf.area, &mut buf);
+            assert_eq!(expected, buf);
         }
 
         #[test]
         fn player_win() {
             let mut game = TicTacToeGame::new();
 
-            for w in WIN_PATTERNS {
-                let player_win = game.check_is_game_over(w);
-                assert_eq!(player_win, true);
-            }
+            game.board.player_markers = 0b_111_010_010;
+            game.board.cpu_markers = 0b_000_101_101;
+
+            let game_state = game.check_is_game_over();
+            assert_eq!(true, game_state.player_win);
+        }
+
+        #[test]
+        fn cpu_win() {
+            let mut game = TicTacToeGame::new();
+
+            game.board.cpu_markers = 0b_111_010_010;
+            game.board.player_markers = 0b_000_101_101;
+
+            let game_state = game.check_is_game_over();
+            assert_eq!(true, game_state.game_over);
+            assert_eq!(false, game_state.player_win);
+        }
+
+        #[test]
+        fn draw() {
+            let mut game = TicTacToeGame::new();
+
+            game.board.player_markers = 0b_101_101_010;
+            game.board.cpu_markers = 0b_010_010_101;
+
+            let game_state = game.check_is_game_over();
+            assert_eq!(true, game_state.game_over);
+            assert_eq!(true, game_state.draw);
+            assert_eq!(false, game_state.player_win);
         }
 
         #[test]
         fn no_win() {
+            let game = TicTacToeGame::new();
+            let game_state = game.check_is_game_over();
+            assert_eq!(false, game_state.game_over);
+        }
+
+        #[test]
+        fn player_win_with_place_marker() {
             let mut game = TicTacToeGame::new();
-            let player_win = game.check_is_game_over(game.board.player_markers);
-            assert_eq!(false, player_win);
+
+            game.board.cpu_markers = 0b_101_000_000;
+            game.board.player_markers = 0b_010_010_000;
+            game.cursor_pos_x = 1;
+            game.cursor_pos_y = 2;
+            game.place_marker();
+
+            let game_state = game.check_is_game_over();
+            assert_eq!(true, game_state.game_over);
+            assert_eq!(true, game_state.player_win);
         }
 
         #[test]
@@ -539,6 +658,19 @@ pub mod tic_tac_toe {
             let game = TicTacToeGame::new();
             let marker = game.board.get_marker_symbol(0);
             assert_eq!(" ", marker)
+        }
+
+        #[test]
+        fn cpu_places_marker_automatically() {
+            let mut game = TicTacToeGame::new();
+
+            game.board.cpu_markers = 0b_000_000_000;
+            game.board.player_markers = 0b_000_000_000;
+            game.cursor_pos_x = 1;
+            game.cursor_pos_y = 1;
+            game.place_marker();
+
+            assert_ne!(0b_000_000_000, game.board.cpu_markers)
         }
     }
 }

@@ -7,7 +7,6 @@ mod tests {
     fn render() {
         let app = App::default();
         let mut buf = Buffer::empty(Rect::new(0, 0, 50, 4));
-
         app.render(buf.area, &mut buf);
 
         let mut expected = Buffer::with_lines(vec![
