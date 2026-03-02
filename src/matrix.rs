@@ -16,7 +16,7 @@ pub mod matrix {
     #[derive(Debug, Default)]
     struct Coord {
         x: u16,
-        y: u16,
+        y: f32,
     }
 
     impl PartialEq for Coord {
@@ -28,16 +28,21 @@ pub mod matrix {
     #[derive(Debug, Default)]
     struct Letter {
         position: Coord,
-        char: String,
+        character: String,
         brightness: usize,
+        velocity: f32,
     }
 
     impl Letter {
-        fn new(pos_x: u16, pos_y: u16) -> Letter {
+        fn new(pos_x: u16, pos_y: u16, velocity: f32) -> Letter {
             Letter {
-                position: Coord { x: pos_x, y: pos_y },
-                char: get_char_random(),
-                brightness: 0,
+                position: Coord {
+                    x: pos_x,
+                    y: pos_y as f32,
+                },
+                character: get_char_random(),
+                brightness: MAX_BRIGHTNESS - 1,
+                velocity,
             }
         }
     }
@@ -47,6 +52,7 @@ pub mod matrix {
         pub is_running: bool,
         letters: Vec<Letter>,
         colors: [u8; MAX_BRIGHTNESS],
+        columns: Vec<Vec<Letter>>,
     }
 
     impl Widget for &Matrix {
@@ -54,11 +60,12 @@ pub mod matrix {
             for letter in self.letters.iter() {
                 let color_index = letter.brightness;
                 let color = Color::Indexed(self.colors[color_index]);
-                let chr = Paragraph::new(letter.char.to_string())
+                let chr = Paragraph::new(letter.character.to_string())
                     .style(Style::new().fg(color).bg(Color::Black).bold());
-                let position = Rect::new(letter.position.x, letter.position.y, 1, 1);
+                let position = Rect::new(letter.position.x, letter.position.y as u16, 1, 1);
                 chr.render(position, buf);
             }
+
             let chr = Paragraph::new(self.letters.len().to_string());
             chr.render(Rect::new(0, 0, area.width, 1), buf);
         }
@@ -69,6 +76,7 @@ pub mod matrix {
             Matrix {
                 is_running: true,
                 letters: vec![],
+                columns: vec![],
                 colors: [0, 16, 22, 28, 34, 40, 46, 82, 118, 255],
             }
         }
@@ -77,7 +85,7 @@ pub mod matrix {
             let mut result = vec![];
             for y in 0..area.height {
                 for x in 0..area.width {
-                    result.push(Letter::new(x, y));
+                    result.push(Letter::new(x, y, 0.0));
                 }
             }
             result
@@ -86,7 +94,7 @@ pub mod matrix {
         pub fn run(mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
             let area = terminal.get_frame().area();
 
-            self.letters = Matrix::init_letters(area);
+            // self.letters = Matrix::init_letters(area);
 
             let mut delta: Duration = Duration::from_secs(0);
             let mut prev_instant;
@@ -120,12 +128,66 @@ pub mod matrix {
             let mut rng = rand::rng();
             for _ in 0..20 {
                 let random_index: usize = rng.random_range(..(area.width * area.height) as usize);
-                self.letters[random_index].char = get_char_random();
+                self.letters[random_index].character = get_char_random();
             }
             Ok(())
         }
 
-        fn update_brightness(&mut self, area: Rect) -> io::Result<()> {
+        fn update_position(&mut self, area: Rect, delta: Duration) {
+            let mut letters_to_delete = vec![];
+            let mut index: usize = 0;
+            let mut rng = rand::rng();
+            let mut new_letters: Vec<Letter> = vec![];
+
+            for letter in self.letters.iter_mut() {
+                if letter.position.y as u16 > area.height
+                    || letter.position.x > area.width
+                    || letter.brightness == 0
+                {
+                    letters_to_delete.insert(0, index);
+                    continue;
+                }
+                let prev_position = letter.position.y as u16;
+                let new_position =
+                    letter.position.y + letter.velocity * delta.as_millis() as f32 / 1000.0;
+
+                // If the letter has moved, spawn a new letter behind it
+                if letter.position.y as u16 > prev_position {
+                    let new_brightness: usize =
+                        if letter.brightness == MAX_BRIGHTNESS - 1 || rng.random_ratio(1, 3) {
+                            letter.brightness - 1
+                        } else {
+                            letter.brightness
+                        };
+                    if new_brightness == 0 {
+                        continue;
+                    }
+                    let new_letter = Letter {
+                        position: Coord {
+                            x: letter.position.x,
+                            y: letter.position.y,
+                        },
+                        character: letter.character.clone(),
+                        brightness: new_brightness,
+                        velocity: letter.velocity,
+                    };
+                    new_letters.push(new_letter);
+                }
+
+                letter.position.y = new_position;
+
+                index += 1;
+            }
+
+            self.letters.append(&mut new_letters);
+
+            // remove off-screen or expired letters
+            for idx in letters_to_delete {
+                self.letters.remove(idx);
+            }
+        }
+
+        fn update_brightness(&mut self, area: Rect) {
             let mut rng = rand::rng();
             let mut letters_brightness: Vec<usize> = vec![];
 
@@ -148,13 +210,13 @@ pub mod matrix {
                 letter.brightness = letters_brightness[current_index];
 
                 // if we're at the top, skip
-                if current_coords.y == 0 {
+                if current_coords.y == 0.0 {
                     continue;
                 }
 
                 let prev_letter_coords = Coord {
                     x: current_coords.x,
-                    y: current_coords.y - 1,
+                    y: (current_coords.y - 1.0),
                 };
 
                 let prev_letter_index = coord_to_index(&prev_letter_coords, area);
@@ -169,14 +231,21 @@ pub mod matrix {
                     letters_brightness[prev_letter_index] -= 1;
                 }
             }
-            Ok(())
         }
 
         pub fn spawn_new_letter(&mut self, area: Rect) -> io::Result<()> {
             let mut rng = rand::rng();
             let random_index: usize = rng.random_range(..area.width as usize);
-            self.letters[random_index].brightness = self.colors.len() - 1;
-            self.letters[random_index].char = get_char_random();
+            let velocity = rng.random_range(2..10);
+            self.letters.push(Letter {
+                position: Coord {
+                    x: random_index as u16,
+                    y: 0.0,
+                },
+                character: get_char_random(),
+                brightness: MAX_BRIGHTNESS - 1,
+                velocity: velocity as f32,
+            });
 
             Ok(())
         }
@@ -190,21 +259,22 @@ pub mod matrix {
                     Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
                         self.handle_key_event(key_event)
                     }
-                    Event::Resize(x, y) => {
-                        println!("Window resized to {}x{}", x, y);
-                        self.letters = Matrix::init_letters(Rect {
-                            x: 0,
-                            y: 0,
-                            width: x,
-                            height: y,
-                        })
-                    }
+                    // Event::Resize(x, y) => {
+                    //     println!("Window resized to {}x{}", x, y);
+                    //     self.letters = Matrix::init_letters(Rect {
+                    //         x: 0,
+                    //         y: 0,
+                    //         width: x,
+                    //         height: y,
+                    //     })
+                    // }
                     _ => {}
                 };
             }
-            self.change_letters(area)?;
-            self.update_brightness(area)?;
+            // self.change_letters(area)?;
+            // self.update_brightness(area);
             self.spawn_new_letter(area)?;
+            self.update_position(area, delta);
 
             Ok(())
         }
@@ -230,7 +300,7 @@ pub mod matrix {
     }
 
     fn coord_to_index(coord: &Coord, area: Rect) -> usize {
-        (coord.y * area.width + coord.x) as usize
+        (coord.y as u16 * area.width + coord.x) as usize
     }
 
     #[cfg(test)]
@@ -273,7 +343,7 @@ pub mod matrix {
         #[test]
         fn coord_to_index_works() {
             let result = coord_to_index(
-                &Coord { x: 0, y: 1 },
+                &Coord { x: 0, y: 1.0 },
                 Rect {
                     x: 0,
                     y: 0,
@@ -295,15 +365,15 @@ pub mod matrix {
             };
             let mut matrix = Matrix::default();
             matrix.letters = Matrix::init_letters(area);
-            assert_eq!(Coord { x: 0, y: 0 }, matrix.letters[0].position);
-            assert_eq!(Coord { x: 9, y: 9 }, matrix.letters[99].position);
+            assert_eq!(Coord { x: 0, y: 0.0 }, matrix.letters[0].position);
+            assert_eq!(Coord { x: 9, y: 9.0 }, matrix.letters[99].position);
 
             for i in 0..10u16 {
-                assert_eq!(Coord { x: i, y: 0 }, matrix.letters[i as usize].position);
+                assert_eq!(Coord { x: i, y: 0.0 }, matrix.letters[i as usize].position);
             }
-            for i in 0..10u16 {
+            for i in 0..10 {
                 assert_eq!(
-                    Coord { x: 0, y: i },
+                    Coord { x: 0, y: i as f32 },
                     matrix.letters[(i * 10) as usize].position
                 );
             }
@@ -352,5 +422,11 @@ pub mod matrix {
 
         //     assert_eq!(expected, buf)
         // }
+
+        #[test]
+        fn floor_f32() {
+            assert_eq!(1u16, 1.1f32 as u16);
+            assert_eq!(1u16, 1.9f32 as u16);
+        }
     }
 }
